@@ -100,6 +100,33 @@ function btp_dtf_match( $request ) {
  * nobody can see it, and it only ever shows up as a blank line in the
  * previous-weeks count. Refuse it instead.
  */
+/**
+ * The job's line items, as JSON, or '' when there is nothing usable.
+ *
+ * Only qty, location and garment are kept, each coerced to a short string:
+ * this is written straight back out to the browser, so nothing else a caller
+ * sends is stored. An unparseable or empty value returns '' and the reader
+ * falls back to the old packed-location behaviour.
+ */
+function btp_sanitize_line_items($raw) {
+    if (!is_string($raw) || $raw === '') return '';
+    $a = json_decode($raw, true);
+    if (!is_array($a) || !$a) return '';
+    $out = array();
+    foreach ($a as $li) {
+        if (!is_array($li)) continue;
+        $row = array(
+            'qty'      => substr(sanitize_text_field((string) ($li['qty'] ?? '')), 0, 12),
+            'location' => substr(sanitize_text_field((string) ($li['location'] ?? '')), 0, 60),
+            'garment'  => substr(sanitize_text_field((string) ($li['garment'] ?? '')), 0, 60),
+        );
+        if ($row['qty'] === '' && $row['location'] === '' && $row['garment'] === '') continue;
+        $out[] = $row;
+        if (count($out) >= 50) break;
+    }
+    return $out ? wp_json_encode($out) : '';
+}
+
 function btp_valid_due_date( $d ) {
     $d = (string) $d;
     if ( ! preg_match( '/^(\d{4})-(\d{2})-(\d{2})$/', $d, $m ) ) return false;
@@ -164,7 +191,7 @@ function btp_blank_history( $request ) {
             if ( $real ) {
                 $want[$id] = [
                     'backup' => $r->label,
-                    'job'    => array_intersect_key($j, array_flip(['order_num','customer','qty','location','dept','status','due_date','art_link','notes','garment_type','caution'])),
+                    'job'    => array_intersect_key($j, array_flip(['order_num','customer','qty','location','dept','status','due_date','art_link','notes','garment_type','line_items','caution'])),
                 ];
             }
         }
@@ -198,6 +225,7 @@ function btp_create_job( $request ) {
         'art_link'     => sanitize_text_field($p['art_link']??''),
         'notes'        => sanitize_textarea_field($p['notes']??''),
         'garment_type' => sanitize_text_field($p['garment_type']??''),
+        'line_items'   => btp_sanitize_line_items($p['line_items'] ?? ''),
         'caution'      => intval($p['caution']??0),
         'created_by'   => sanitize_text_field($p['user_name']??''),
     ]);
@@ -231,6 +259,7 @@ function btp_update_job( $request ) {
         'art_link'     => sanitize_text_field($p['art_link']??''),
         'notes'        => sanitize_textarea_field($p['notes']??''),
         'garment_type' => sanitize_text_field($p['garment_type']??''),
+        'line_items'   => btp_sanitize_line_items($p['line_items'] ?? ''),
         'caution'      => intval($p['caution']??0),
     ],['id'=>$id]);
     if ( $result === false ) return new WP_Error('db_error','Could not update job',['status'=>500]);

@@ -55,6 +55,7 @@ add_action( 'init', function() {
         art_link text,
         notes text,
         garment_type varchar(100) DEFAULT '',
+        line_items longtext DEFAULT NULL,
         caution tinyint(1) DEFAULT 0,
         sort_order int(11) DEFAULT 0,
         created_at datetime DEFAULT CURRENT_TIMESTAMP,
@@ -135,6 +136,12 @@ add_action( 'init', function() {
     $cols = $wpdb->get_col("SHOW COLUMNS FROM $jobs_table", 0);
     if ( ! in_array('garment_type', $cols) )
         $wpdb->query("ALTER TABLE $jobs_table ADD COLUMN garment_type varchar(100) DEFAULT ''");
+    // Per-line qty / location / type. Before this, the lines were rebuilt by
+    // parsing the packed `location` string, which carries no type at all, so
+    // every line on a card showed line 1's type. garment_type stays for the
+    // card's single-type fallback and for cards written before this column.
+    if ( ! in_array('line_items', $cols) )
+        $wpdb->query("ALTER TABLE $jobs_table ADD COLUMN line_items longtext DEFAULT NULL");
     if ( ! in_array('caution', $cols) )
         $wpdb->query("ALTER TABLE $jobs_table ADD COLUMN caution tinyint(1) DEFAULT 0");
     if ( ! in_array('sort_order', $cols) )
