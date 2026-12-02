@@ -108,6 +108,29 @@ function btp_dtf_match( $request ) {
  * sends is stored. An unparseable or empty value returns '' and the reader
  * falls back to the old packed-location behaviour.
  */
+/* The columns the jobs table actually has, once per request.
+   A write that names a column the table does not have fails whole, and
+   $wpdb->insert reports only false, so one missing column takes down saving
+   every job rather than losing one field. That is exactly what 0.60.1 did
+   with line_items. btp_jobs_fields() drops anything the table cannot take, so
+   a site whose migration has not run yet still saves the job and simply does
+   not carry the new field. The DTF card insert in dtf-jobs.php has filtered
+   itself this way since 0.55.0; this is the same guard on the main path. */
+function btp_jobs_cols() {
+    static $cols = null;
+    if ( $cols !== null ) return $cols;
+    global $wpdb;
+    $got = $wpdb->get_col("SHOW COLUMNS FROM {$wpdb->prefix}bt_jobs", 0);
+    $cols = is_array($got) ? $got : [];
+    return $cols;
+}
+
+function btp_jobs_fields($fields) {
+    $cols = btp_jobs_cols();
+    if ( ! $cols ) return $fields;          // could not read the table: change nothing
+    return array_intersect_key($fields, array_flip($cols));
+}
+
 function btp_sanitize_line_items($raw) {
     if (!is_string($raw) || $raw === '') return '';
     $a = json_decode($raw, true);
@@ -214,7 +237,7 @@ function btp_create_job( $request ) {
     global $wpdb; $table = $wpdb->prefix.'bt_jobs';
     $p = $request->get_json_params();
     if ( ! btp_valid_due_date( $p['due_date'] ?? '' ) ) { btp_note_rejected_job_write($request); return new WP_Error('no_due_date','A job needs a due date.',['status'=>400]); }
-    $result = $wpdb->insert($table,[
+    $result = $wpdb->insert($table, btp_jobs_fields([
         'order_num'    => sanitize_text_field($p['order_num']??''),
         'customer'     => sanitize_text_field($p['customer']??''),
         'qty'          => intval($p['qty']??0),
@@ -228,7 +251,7 @@ function btp_create_job( $request ) {
         'line_items'   => btp_sanitize_line_items($p['line_items'] ?? ''),
         'caution'      => intval($p['caution']??0),
         'created_by'   => sanitize_text_field($p['user_name']??''),
-    ]);
+    ]));
 
     if ($result===false) return new WP_Error('db_error','Could not create job',['status'=>500]);
     return rest_ensure_response($wpdb->get_row($wpdb->prepare("SELECT * FROM $table WHERE id=%d",$wpdb->insert_id)));
@@ -248,7 +271,7 @@ function btp_update_job( $request ) {
         return rest_ensure_response($wpdb->get_row($wpdb->prepare("SELECT * FROM $table WHERE id=%d",$id)));
     }
     if ( ! btp_valid_due_date( $p['due_date'] ?? '' ) ) { btp_note_rejected_job_write($request); return new WP_Error('no_due_date','A job needs a due date.',['status'=>400]); }
-    $result = $wpdb->update($table,[
+    $result = $wpdb->update($table, btp_jobs_fields([
         'order_num'    => sanitize_text_field($p['order_num']??''),
         'customer'     => sanitize_text_field($p['customer']??''),
         'qty'          => intval($p['qty']??0),
@@ -261,7 +284,7 @@ function btp_update_job( $request ) {
         'garment_type' => sanitize_text_field($p['garment_type']??''),
         'line_items'   => btp_sanitize_line_items($p['line_items'] ?? ''),
         'caution'      => intval($p['caution']??0),
-    ],['id'=>$id]);
+    ]),['id'=>$id]);
     if ( $result === false ) return new WP_Error('db_error','Could not update job',['status'=>500]);
     return rest_ensure_response($wpdb->get_row($wpdb->prepare("SELECT * FROM $table WHERE id=%d",$id)));
 }

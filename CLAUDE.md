@@ -5,7 +5,7 @@ contacts, exchange tracking, vendors, OMG and Chipply scanners, Blank Orders, BT
 `[bt_schedule]` shortcode.
 
 - Site: boomerts.com, page `/employees/`
-- Current version: **0.60.0**. Constant `BTP_VERSION`, function prefix `btp_`.
+- Current version: **0.60.2**. Constant `BTP_VERSION`, function prefix `btp_`.
 - Repo: `strummer95/bt-portal`
 
 ## Environment (read this before anything else)
@@ -154,6 +154,27 @@ outside this org's repos, so **Dillon should confirm nothing public depends on a
 access to these specific routes before this ships.** The exchange routes and the Woo
 order-completion route still use the nonce-only `btp_ex_perm`/`btp_woo_perm` model, since
 those are the ones confirmed customer-facing.
+
+## A new column needs a NEW migration gate (0.60.2)
+
+Each migration in `db.php` is `add_action('init', ...)` with `if (get_option('<gate>')) return;` at
+the top. **Adding a column to a migration whose gate is already set means it is never created**,
+on any site that has run that migration - which is every site.
+
+0.60.1 added `line_items` inside the `bt_schedule_db_migrated_v3` block. Every live site returned at
+line one of that function, the ALTER never ran, and because `btp_create_job()` named `line_items`,
+`$wpdb->insert` failed and **saving any new job came back "Error saving job. Please try again."**
+Dillon hit it the next morning and a refresh could not help: there was no column.
+
+- `line_items` now has its own gate, `bt_schedule_jobs_line_items_col`.
+- `btp_jobs_cols()` / `btp_jobs_fields()` in `rest.php` filter both job writes through `SHOW COLUMNS`
+  (cached per request), so a column the table does not have loses that one field instead of the
+  whole save. `dtf-jobs.php` has filtered its insert this way since 0.55.0; this is the same guard on
+  the main path. If the columns cannot be read at all, the fields are passed through unchanged.
+- `created_by` is created by an **ungated self-heal** in `shortcode.php` (SHOW COLUMNS ... LIKE on
+  every load). That pattern always runs and is the safest of the three.
+- `tests/migrations.test.php` reads db.php's gates as text and fails if `line_items` is created by a
+  spent gate; it fails on the 0.60.1 source and passes on this one.
 
 ## Things that will bite you
 

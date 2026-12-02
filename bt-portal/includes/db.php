@@ -136,12 +136,6 @@ add_action( 'init', function() {
     $cols = $wpdb->get_col("SHOW COLUMNS FROM $jobs_table", 0);
     if ( ! in_array('garment_type', $cols) )
         $wpdb->query("ALTER TABLE $jobs_table ADD COLUMN garment_type varchar(100) DEFAULT ''");
-    // Per-line qty / location / type. Before this, the lines were rebuilt by
-    // parsing the packed `location` string, which carries no type at all, so
-    // every line on a card showed line 1's type. garment_type stays for the
-    // card's single-type fallback and for cards written before this column.
-    if ( ! in_array('line_items', $cols) )
-        $wpdb->query("ALTER TABLE $jobs_table ADD COLUMN line_items longtext DEFAULT NULL");
     if ( ! in_array('caution', $cols) )
         $wpdb->query("ALTER TABLE $jobs_table ADD COLUMN caution tinyint(1) DEFAULT 0");
     if ( ! in_array('sort_order', $cols) )
@@ -164,6 +158,24 @@ add_action( 'init', function() {
     ) " . $wpdb->get_charset_collate() . ";");
 
     update_option( 'bt_schedule_db_migrated_v3', '1' );
+});
+
+// ── MIGRATION: per-line qty / location / type on a job ────────────────────
+// Its own option, deliberately. 0.60.1 put this column inside the v3 block
+// above, and every site that had ever run v3 - which is every site - returned
+// at the top of that function and never created it. The job INSERT names
+// line_items, so saving ANY new job failed with "Error saving job". A new
+// column needs a new gate; never add one to a migration that has already run.
+add_action( 'init', function() {
+    if ( get_option( 'bt_schedule_jobs_line_items_col' ) ) return;
+    global $wpdb;
+    $jobs_table = $wpdb->prefix . 'bt_jobs';
+    $cols = $wpdb->get_col("SHOW COLUMNS FROM $jobs_table", 0);
+    // garment_type stays for the card's single-type fallback and for cards
+    // written before this column existed.
+    if ( is_array($cols) && $cols && ! in_array('line_items', $cols) )
+        $wpdb->query("ALTER TABLE $jobs_table ADD COLUMN line_items longtext DEFAULT NULL");
+    update_option( 'bt_schedule_jobs_line_items_col', '1' );
 });
 
 // ── MIGRATION: add contact columns to bt_stores ───────────────────────────
