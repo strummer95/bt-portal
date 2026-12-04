@@ -5,7 +5,7 @@ contacts, exchange tracking, vendors, OMG and Chipply scanners, Blank Orders, BT
 `[bt_schedule]` shortcode.
 
 - Site: boomerts.com, page `/employees/`
-- Current version: **0.60.2**. Constant `BTP_VERSION`, function prefix `btp_`.
+- Current version: **0.60.4**. Constant `BTP_VERSION`, function prefix `btp_`.
 - Repo: `strummer95/bt-portal`
 
 ## Environment (read this before anything else)
@@ -175,6 +175,17 @@ Dillon hit it the next morning and a refresh could not help: there was no column
   every load). That pattern always runs and is the safest of the three.
 - `tests/migrations.test.php` reads db.php's gates as text and fails if `line_items` is created by a
   spent gate; it fails on the 0.60.1 source and passes on this one.
+
+## manifest.json's changelog is a version-keyed array of objects, not HTML (0.60.4)
+
+Each entry is `{"version": "X.Y.Z", "date": "YYYY-MM-DD", "notes": ["...", "..."]}`, newest first.
+`updater.php`'s `btp_changelog_html()` renders it to HTML for WordPress's "View version details"
+screen — call that, never hand `$info['changelog']` straight to `$o->sections['changelog']`, or
+WordPress gets an array where it expects a string. It skips anything that is not a well-formed
+`{version, notes[]}` entry, which is also why a stray malformed entry degrades quietly instead of
+breaking the whole popup — the 0.60.2 release once appended ~83k single-character entries this way
+(a str_split-shaped bug, not reproduced here) and `btp_changelog_html()` filters those out rather
+than trying to render them.
 
 ## Things that will bite you
 

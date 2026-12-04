@@ -58,6 +58,31 @@ function btp_force_update_check() {
     delete_site_transient('update_plugins');
 }
 
+/**
+ * manifest.json's `changelog` has been a version-keyed array of
+ * {version, date, notes[]} since 0.60.2 (it was one HTML string before that).
+ * WordPress's "View version details" screen wants one HTML string, so render
+ * whichever shape the manifest has. Any entry that is not a {version, notes}
+ * array (manifest.json's own changelog array has 83k+ stray leftover
+ * single-character entries from a botched 0.60.2 edit) is skipped rather than
+ * crashing the update check.
+ */
+function btp_changelog_html($changelog) {
+    if (is_string($changelog)) return $changelog;
+    if (!is_array($changelog)) return '';
+    $html = '';
+    foreach ($changelog as $entry) {
+        if (!is_array($entry) || empty($entry['version']) || empty($entry['notes']) || !is_array($entry['notes'])) continue;
+        $html .= '<h4>' . esc_html($entry['version']) . '</h4><ul>';
+        foreach ($entry['notes'] as $note) {
+            if (!is_string($note) || $note === '') continue;
+            $html .= '<li>' . esc_html($note) . '</li>';
+        }
+        $html .= '</ul>';
+    }
+    return $html;
+}
+
 add_filter('plugins_api', 'btp_update_info', 20, 3);
 function btp_update_info($res, $action, $args) {
     if ($action !== 'plugin_information' || empty($args->slug) || $args->slug !== 'bt-portal') return $res;
@@ -71,6 +96,6 @@ function btp_update_info($res, $action, $args) {
     $o->homepage      = isset($info['homepage']) ? $info['homepage'] : '';
     $o->download_link = isset($info['download_url']) ? $info['download_url'] : '';
     $o->tested        = isset($info['tested']) ? $info['tested'] : '';
-    $o->sections      = array('changelog' => isset($info['changelog']) ? $info['changelog'] : '');
+    $o->sections      = array('changelog' => btp_changelog_html(isset($info['changelog']) ? $info['changelog'] : ''));
     return $o;
 }
