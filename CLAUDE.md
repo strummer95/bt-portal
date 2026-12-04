@@ -1,11 +1,11 @@
 # BT Portal
 
 Boomer T's employee portal. Schedule board, online stores, quote tab, redirect tool,
-contacts, exchange tracking, vendors, OMG and Chipply scanners, Blank Orders, BT Accounts orders, Bruce Art, day notes, backups, and the
+contacts, exchange tracking, vendors, OMG and Chipply scanners, Blank Orders, BT Accounts orders, Bruce Art, Halftoner, day notes, backups, and the
 `[bt_schedule]` shortcode.
 
 - Site: boomerts.com, page `/employees/`
-- Current version: **0.57.0**. Constant `BTP_VERSION`, function prefix `btp_`.
+- Current version: **0.60.3**. Constant `BTP_VERSION`, function prefix `btp_`.
 - Repo: `strummer95/bt-portal`
 
 ## Environment (read this before anything else)
@@ -100,6 +100,23 @@ with `btp_tab` + `btp_item` (`?tab=x&item=y` without pretty permalinks). JS help
 segment. `btSwitchTab()` calls the Accounts loader after its pushState, so the tab always
 reads the settled address. Only Accounts uses items so far (order number, lowercased).
 
+## The browser tab's title (0.57.6)
+
+The tab read `boomerts.com/employees/` because nothing on the page ever set a title and a
+browser falls back to the address when there is none. `btp_document_title()` in `routing.php`
+builds `Schedule · Boomer T's Portal` from `btp_portal_title()` (option `btp_portal_title`,
+filterable, so renaming it needs no release) and `btp_tab_labels()`.
+
+`head.php` sets it **two ways on purpose, and which one fires is the theme's call**: a theme
+declaring `title-tag` support has WordPress render the tag and only wants the text, which is the
+`pre_get_document_title` filter; a theme that does not declare it renders no tag at all, so
+nothing passed to that filter is ever printed and we echo one. The echo is guarded on
+`current_theme_supports('title-tag')`, so the page can never end up with two.
+
+`btSetTitle()` in `shortcode.php` keeps it in step after that, called at the end of
+`btSwitchTab()`, since switching tabs never reloads the page. A tab id with no label falls back
+to the portal name alone, so a new tab added without a label entry degrades quietly.
+
 ## Auth model
 
 Portal logins replaced a shared WordPress page password and a "Who are you?" name dropdown.
@@ -146,6 +163,27 @@ constants (`BTP_ANTHROPIC_KEY`, `BTP_PRINTAVO_TOKEN`) or in the encrypted option
 pages save. Never set `BT_VENDOR_KEY` to a new value on a live site: every stored password
 would stop decrypting. `includes/updater.php` only accepts a `download_url` on
 `raw.githubusercontent.com/strummer95/bt-portal/`.
+
+## A new column needs a NEW migration gate (0.60.2)
+
+Each migration in `db.php` is `add_action('init', ...)` with `if (get_option('<gate>')) return;` at
+the top. **Adding a column to a migration whose gate is already set means it is never created**,
+on any site that has run that migration - which is every site.
+
+0.60.1 added `line_items` inside the `bt_schedule_db_migrated_v3` block. Every live site returned at
+line one of that function, the ALTER never ran, and because `btp_create_job()` named `line_items`,
+`$wpdb->insert` failed and **saving any new job came back "Error saving job. Please try again."**
+Dillon hit it the next morning and a refresh could not help: there was no column.
+
+- `line_items` now has its own gate, `bt_schedule_jobs_line_items_col`.
+- `btp_jobs_cols()` / `btp_jobs_fields()` in `rest.php` filter both job writes through `SHOW COLUMNS`
+  (cached per request), so a column the table does not have loses that one field instead of the
+  whole save. `dtf-jobs.php` has filtered its insert this way since 0.55.0; this is the same guard on
+  the main path. If the columns cannot be read at all, the fields are passed through unchanged.
+- `created_by` is created by an **ungated self-heal** in `shortcode.php` (SHOW COLUMNS ... LIKE on
+  every load). That pattern always runs and is the safest of the three.
+- `tests/migrations.test.php` reads db.php's gates as text and fails if `line_items` is created by a
+  spent gate; it fails on the 0.60.1 source and passes on this one.
 
 ## Things that will bite you
 
@@ -268,6 +306,17 @@ Before that, a card only existed if somebody read the new order email and typed 
   jobs go on several days and Dillon does not want a popup for those. A failed lookup saves
   without asking. Edits never ask.
 
+- **Account codes: whose name goes on the card (0.57.5).** Two people at the same business
+  order under their own names, and the board needs to say the business. `btp_dtf_account_codes`
+  (option, with a filter, seeded `tua15 => Team Up`) maps a discount code on the order to the
+  customer name, so anyone there is covered the first time they order and a new account is one
+  option entry. `btp_dtf_account_names` maps a billing name the same way and exists only as the
+  backstop for an order that forgets the code. In House still wins over both.
+  **Billing company is deliberately not consulted.** It is customer-entered, blank as often as
+  not, and preferring it would quietly rename every other business order on the board. Note the
+  no-update rule above still holds: cards already written keep the name they were written with,
+  so a mis-named card is fixed by hand.
+
 ## Overdue list (0.56.0)
 
 The red "jobs from previous weeks need attention" bar opens `#btpOverdueModal` (`btOpenOverdueList()` in
@@ -288,8 +337,8 @@ UI cannot produce either (customer + dept required). Refused writes are logged t
 `btp_rejected_job_writes` (last 50: time, IP, user agent, referer, login). `GET /jobs/blank-history`
 (`btp_rest_can_access`) looks each no-date card up by id in backups taken since the last restore (a restore
 re-ids every card) and returns the newest non-blank version; the list offers Restore (full PUT of those
-fields). Bulk delete covers only cards the backups show were always blank. The routes are still open to
-anyone for valid writes; locking them down is the remaining fix.
+fields). Bulk delete covers only cards the backups show were always blank. The routes were later locked
+down to `btp_rest_can_access` in 0.56.4 (see "Security issue fixed" above).
 
 ## Other > Blank Orders (0.57.0)
 
@@ -316,3 +365,150 @@ retry without it if the beta is ever refused). Raw `wp_remote_post`, not the PHP
   texturizes inline scripts (`&&` becomes `&#038;&#038;`) and breaks every portal tab; turn off
   `run_wptexturize` there. The live site renders through Elementor's blank template and does not do this.
   Chromium's `--use-file-for-fake-video-capture=<y4m>` drives the auto capture end to end.
+
+## Other > Follow Up (0.59.0)
+
+`includes/followup.php` (rules + Printavo sync), `includes/followup-mail.php` (the email and
+Microsoft Graph), `includes/followup-page.php` (REST, admin screen, `[bt_follow_up]`). Tab id
+`followup`, slug `follow-up` (alias `followup`). Tables `bt_fu_orders`, `bt_fu_cards`, `bt_fu_log`.
+No AI anywhere in this feature.
+
+- **Who shows up.** Orders group into (contact email, event) and the group's **last** order decides:
+  its month and day rolled forward to the next time that date comes round, due if that lands 0 to
+  `btp_fu_window_days` (45) days out. Checking the last order and not any order is what stops an
+  event that already moved to June from reappearing every November - there is a test for exactly
+  that. A **card is a person**, not an event, so somebody running three teams gets one card and one
+  email listing all three, and the card sorts on its soonest event.
+- **Reorders drop out on their own.** Any order for the same email *or the same company* due later
+  than the order that opened the window counts, which is what catches the reorder placed by the
+  athletic director instead of the coach. The card is kept and marked, never deleted.
+- **Event names are a guess**, from imprint details first (that text is what goes on the garment),
+  then line item descriptions, then the nickname. A rename is stored in `event_manual`, a column the
+  sync never writes, so it survives every later sync.
+- **A rename moves the whole event, not one invoice** (`btp_fu_rename_targets()`). Renaming a single
+  order splits its group, and the orders left behind regroup under the old name as a phantom second
+  event on the same card, due the same week. Found in testing; do not 'simplify' the endpoint back
+  to a one-row update.
+- **Empty dates.** `date_create_immutable('')` is *now*, not a failure, so a row with no due date
+  read as due today. Every date entry point goes through `btp_fu_is_ymd()` first.
+- **Sync.** Reuses the existing `BT Portal > Printavo` credentials through `btp_printavo_gql()`;
+  there is no second place to put a token. Backfill walks backwards a year at a time from today to
+  2020-01-01, a few pages per cron run, keeping its place in `btp_fu_sync_state`; then it flips to
+  daily and only asks for what changed. `first` is capped at 25 by Printavo and the complexity
+  budget is 25000, so every nested connection carries its own `first` - without those the whole
+  query is rejected rather than trimmed.
+- **The query shape is written to Printavo's documented API and has not been run against the live
+  one from a dev machine** (the container cannot reach printavo.com, same as bt-catalog's supplier
+  calls). `btp_fu_nodes()` accepts `nodes` or `edges { node }` for that reason, and the admin screen
+  has **Run one batch now** which surfaces the real error. Confirm against the live API before
+  trusting a backfill.
+
+### Layout (0.59.1)
+
+Built to match **Online Stores**, because that is the shape Dillon reads: fixed table, condensed
+uppercase headers on `--g100`, collapsible dark group headers (Due now / Next 2 weeks / Later), and
+the same card fallback under 640px. Row columns are order #, last year's date, customer,
+organization, nickname, event, status. Clicking a row opens the panel underneath it - contact, past
+orders, notes and history on the left, the editable email and the Send / Replied / Not this year /
+Snooze / Reset buttons on the right. No modal, so nothing to come back from.
+
+Two things that bit, both fixed:
+- The row rule (`white-space:nowrap; overflow:hidden`) is inherited by the detail `<td>` as well, and
+  the email ran straight out of the side of the table. `.fu-detail > td` resets all three.
+- The table and the phone cards each render their own copy of the panel, so a draft written into one
+  lands in the hidden one half the time. `panelsOf()` returns both and everything writes to both.
+
+### Which way the mail goes out (0.59.1)
+
+`btp_fu_transport()`: **`wp` by default**, `graph` optional. WordPress is the default because the
+portal already sends exchange notices through `wp_mail()` and they arrive, so the page is usable the
+day it lands with nothing to set up. Graph is the upgrade for when outreach starts landing in junk,
+which is a risk this mail carries and the exchange notices do not: an exchange notice goes to
+somebody waiting for it.
+
+**Whether `wp_mail()` is good enough here is a fact about the site, not about this code.** An SMTP
+plugin pointed at Microsoft 365 is already authenticated and Graph adds nothing; raw PHP `mail()`
+off the Lightsail box is not authenticated for boomerts.com at all and sending outreach that way is
+how a domain's reputation gets damaged. The From and Reply-To are both set to
+`btp_fu_sender()`, but a relay is free to rewrite From - which is why Reply-To is set too, since a
+reply is the entire point. **BT Portal > Follow Up > Send me a test** settles it in one go.
+
+### Ignore: one-off jobs (0.59.2)
+
+Table `bt_fu_ignored`, keyed **(contact_email, event_key)**, unique. Distinct from `not_this_year`,
+which is a decision about one cycle on the card and lapses with it; this is a decision about the
+event and does not. Keyed on the event and not on the person, so ignoring the 5K somebody ran once
+does not also bury their team shirts every November.
+
+`btp_fu_cards_from_rows()` takes the ignored set as its fourth argument and **keeps** ignored events
+rather than dropping them, flagging each `ignored` and the card `all_ignored`. That is what lets the
+Ignored filter list them and the panel offer **follow up again**; a card is only hidden from the
+working filters when every one of its due events is ignored. The button sits next to the event in
+the expanded panel, not with the card-wide buttons, because one card can hold a one-off and
+something that comes round every year.
+
+**Where the button lives (0.59.3).** Dillon looked for it in the row with Send / Replied / Not this
+year / Snooze / Reset and it was not there, and said he could not tell what the ignore was tied to.
+It is now **Never again** in that row, acting on every event on the card, with a line underneath
+naming what it will stop and how it differs from Not this year. The per-event links stay, but only
+render when a card carries more than one event; on a single-event card they said the same thing
+twice. The word "event" is not shown to anyone - the prompt names the actual events and the person.
+
+### Sending from orders@boomerts.com
+
+orders@ is a Microsoft 365 **shared mailbox**, so there is no password to send with. Mail goes
+through Graph `sendMail` on an app registration, `saveToSentItems` on so the shop's own Sent Items
+shows what went out. What Dillon has to set up, once:
+
+1. **Entra admin centre > App registrations > New registration.** Single tenant. No redirect URI.
+   Copy the **Application (client) ID** and **Directory (tenant) ID**.
+2. **API permissions > Add > Microsoft Graph > Application permissions > `Mail.Send`**, then
+   **Grant admin consent**. Application, not Delegated: there is no signed-in user on a cron.
+3. **Certificates & secrets > New client secret.** Copy the value immediately; it is shown once.
+   Note the expiry - sending stops dead on the day it lapses.
+4. **Narrow it to the one mailbox.** `Mail.Send` as an application permission is otherwise every
+   mailbox in the tenant. In Exchange Online PowerShell:
+   `New-ApplicationAccessPolicy -AppId <client id> -PolicyScopeGroupId orders@boomerts.com
+   -AccessRight RestrictAccess -Description "BT Portal Follow Up"`.
+   Check it with `Test-ApplicationAccessPolicy -Identity orders@boomerts.com -AppId <client id>`.
+5. **BT Portal > Follow Up**: paste tenant, client, secret, confirm the sender, press **Test the
+   connection**. The secret is stored with `btp_vendor_encrypt()` and never reaches the browser.
+
+A 403 on send almost always means step 4 does not cover this mailbox; the error says so in words
+rather than leaving a status code.
+
+**Why not SMTP AUTH**, since it is fewer steps: Microsoft disables SMTP AUTH per tenant by default,
+a shared mailbox has no password so it needs a licensed account to send as it, that account's
+password would then sit in the database, and basic auth cannot be scoped to one mailbox the way an
+ApplicationAccessPolicy can. Longer to set up once, narrower forever.
+
+### The email
+
+Template is an option, first line `Subject:`, placeholders `{First}` `{Event}` `{Month}`
+`{STORE_LINE}`. Several events reuse the single-event wording rather than needing a second
+template: `{Event}` becomes "A, B and C" and `{Month}` becomes "season", so "your {Event} shirts
+last {Month}" reads correctly either way. The subject is the one special case, because
+"A, B and C shirts" is a poor subject line, so it becomes "Your shirts from last year".
+`{STORE_LINE}` is only filled in when the event is at least `btp_fu_store_weeks` (6) weeks out,
+because an online store takes time to set up. No name on file reads "Hi there,", never "Hi ,".
+**Nothing sends itself**: Send opens an editable preview, a person clicks, and the send is logged
+on the card. The recipient is NOT taken from the browser, so an edited preview cannot be re-aimed.
+
+### Amount filter and bulk Never again (0.59.4, 0.59.5)
+
+0.59.4 took the popup off Never again at Dillon's request; it acts on click. 0.59.5 adds a **Last order
+under $** box next to the filter pills and a **Total** column. An event's amount is its last order
+(`e.orders[0].total`). A card passes if any event is under, the row then shows that event, and the bulk
+button (`POST /followup/ignore-bulk`, items of email + cycle + event key, cap 1000) touches only the
+events that are under, so a $45 polo does not take an $850 yearly order on the same card with it.
+On the Ignored pill the same button undoes. Bulk is click-twice-within-5s, not a popup. The page's
+`.fu-btn` click handler is scoped to `[data-act]` so it does not swallow the bulk button.
+
+## Other > Halftoner (0.60.0)
+
+The tool is its own plugin, **BT Halftoner** (`strummer95/bt-halftoner`, shortcode `[bt_halftoner]`), the
+same arrangement as the Quote tab and BT Quote. The portal only hosts it: menu item and pane render
+when `shortcode_exists('bt_halftoner')`, tab id `halftoner`, slug `halftoner` (alias `halftone`).
+`btSwitchTab()` calls `window.bthShow()` on open so the previews redraw at a real width. All of the
+halftone logic, and its notes, live in that repo. An early 0.60.0 build had the tool inside the portal;
+it was moved out before release at Dillon's request.

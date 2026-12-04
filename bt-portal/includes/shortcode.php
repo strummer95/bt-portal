@@ -41,6 +41,8 @@ add_shortcode( 'bt_schedule', function() {
         'pretty' => function_exists('btp_pretty_urls') ? btp_pretty_urls() : false,
         'slugs'  => function_exists('btp_tab_slugs') ? btp_tab_slugs() : new stdClass(),
         'initial'=> $btp_initial_tab ? $btp_initial_tab : 'schedule',
+        'title'  => function_exists('btp_portal_title') ? btp_portal_title() : '',
+        'labels' => function_exists('btp_tab_labels') ? btp_tab_labels() : new stdClass(),
     ) );
 
     ob_start();
@@ -780,12 +782,18 @@ add_shortcode( 'bt_schedule', function() {
   background:repeating-linear-gradient(135deg, rgba(0,0,0,.04) 0px, rgba(0,0,0,.04) 8px, rgba(180,180,180,.07) 8px, rgba(180,180,180,.07) 16px);
   pointer-events:none;
   border-top:1px dashed rgba(0,0,0,.12);
-  display:flex;
-  align-items:center;
-  justify-content:center;
-  padding:12px 8px;
+  z-index:0;
 }
+#bt-schedule-app .day-col-cards > .job-card { position:relative; z-index:1; }
 #bt-schedule-app .day-hatch-reason {
+  position:absolute;
+  left:0;
+  right:0;
+  top:50%;
+  transform:translateY(-50%);
+  z-index:1;
+  padding:0 8px;
+  pointer-events:none;
   font-family:'Oswald',sans-serif;
   font-size:18px;
   font-weight:700;
@@ -1215,6 +1223,10 @@ add_shortcode( 'bt_schedule', function() {
             <div class="tab-menu-item" data-tab="barcoder" onclick="btSwitchTab('barcoder')"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 7V5a1 1 0 0 1 1-1h2"/><path d="M17 4h2a1 1 0 0 1 1 1v2"/><path d="M20 17v2a1 1 0 0 1-1 1h-2"/><path d="M7 20H5a1 1 0 0 1-1-1v-2"/><path d="M8 9v6"/><path d="M11 9v6"/><path d="M14 9v6"/><path d="M16.5 9v6"/></svg>Chipply Barcoder</div> -->
             <div class="tab-menu-item" data-tab="chipscan" onclick="btSwitchTab('chipscan')"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M3 7V5a2 2 0 0 1 2-2h2"/><path d="M17 3h2a2 2 0 0 1 2 2v2"/><path d="M21 17v2a2 2 0 0 1-2 2h-2"/><path d="M7 21H5a2 2 0 0 1-2-2v-2"/><path d="M7 12h10"/></svg>Chipply Scanner</div>
             <div class="tab-menu-item" data-tab="blanks" onclick="btSwitchTab('blanks')"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/><circle cx="12" cy="13" r="4"/></svg>Blank Orders</div>
+            <div class="tab-menu-item" data-tab="followup" onclick="btSwitchTab('followup')"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/><path d="M8 10h8"/><path d="M8 13h5"/></svg>Follow Up</div>
+            <?php if ( shortcode_exists( 'bt_halftoner' ) ) : /* BT Halftoner plugin */ ?>
+            <div class="tab-menu-item" data-tab="halftoner" onclick="btSwitchTab('halftoner')"><svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor"><circle cx="5" cy="5" r="3"/><circle cx="13" cy="5" r="2.2"/><circle cx="20" cy="5" r="1.4"/><circle cx="5" cy="13" r="2.2"/><circle cx="13" cy="13" r="1.4"/><circle cx="20" cy="13" r=".8"/><circle cx="5" cy="20" r="1.4"/><circle cx="13" cy="20" r=".8"/></svg>Halftoner</div>
+            <?php endif; ?>
             <div class="tab-menu-item" data-tab="bruceart" onclick="btSwitchTab('bruceart')"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M12 19l7-7 3 3-7 7-3-3z"/><path d="M18 13l-1.5-7.5L2 2l3.5 14.5L13 18l5-5z"/><path d="M2 2l7.586 7.586"/><circle cx="11" cy="11" r="2"/></svg>Bruce Art</div>
           </div>
         </div>
@@ -1475,6 +1487,22 @@ add_shortcode( 'bt_schedule', function() {
     <?php echo do_shortcode('[bt_blank_orders]'); ?>
   </div>
 </div>
+
+<!-- FOLLOW UP TAB: who to chase about next year's order, and the email that does it -->
+<div id="bt-tab-followup" class="tab-content" style="width:100%;box-sizing:border-box;">
+  <div style="background:#f4f5f9;min-height:calc(100vh - 120px);width:100%;box-sizing:border-box;">
+    <?php echo do_shortcode('[bt_follow_up]'); ?>
+  </div>
+</div>
+
+<?php if ( shortcode_exists( 'bt_halftoner' ) ) : ?>
+<!-- HALFTONER TAB: the BT Halftoner plugin's [bt_halftoner]; only when that plugin is active -->
+<div id="bt-tab-halftoner" class="tab-content" style="width:100%;box-sizing:border-box;">
+  <div style="background:#f4f5f9;width:100%;box-sizing:border-box;">
+    <?php echo do_shortcode('[bt_halftoner]'); ?>
+  </div>
+</div>
+<?php endif; ?>
 
 <!-- BRUCE ART TAB: behind the portal login; SDK loads on first open -->
 <div id="bt-tab-bruceart" class="tab-content" style="width:100%;box-sizing:border-box;">
@@ -2083,7 +2111,28 @@ async function btFetch(path, method, body) {
 function btNormalizeJob(j) {
   const location = j.location||'';
   let lineItems = [];
-  if (location.includes(' | ')) {
+  /* Per-line type is stored as JSON from 0.60.1. Before that the lines were
+     rebuilt by parsing `location` ("20 @ 1 | 22 @ 1"), which never carried a
+     type, so every line inherited the single job-level garment_type and a card
+     with Shirts on one line and Other on the next came back as Shirts twice.
+     Cards written before this column still take that path, which is why the
+     fallback stays rather than being replaced. */
+  const stored = j.line_items || j.lineItems || '';
+  if (typeof stored === 'string' && stored !== '') {
+    try {
+      const parsed = JSON.parse(stored);
+      if (Array.isArray(parsed) && parsed.length) {
+        lineItems = parsed.map(li => ({
+          qty:      (li && li.qty      != null) ? String(li.qty)      : '',
+          location: (li && li.location != null) ? String(li.location) : '',
+          garment:  (li && li.garment)          ? String(li.garment)  : ''
+        }));
+      }
+    } catch (e) { /* unreadable: fall through to the packed string */ }
+  }
+  if (lineItems.length) {
+    // already have them
+  } else if (location.includes(' | ')) {
     lineItems = location.split(' | ').map(part => {
       const m = part.match(/^(\d+)\s*@\s*(.*)$/);
       return m ? {qty:m[1], location:m[2].trim()} : {qty:'', location:part.trim()};
@@ -2209,8 +2258,12 @@ function btRenderBoard() {
       ? '<div class="day-closed-tab">CLOSED</div>'
       : isRestricted ? `<div class="day-closed-tab" style="background:${capTabColors[capacity]||'#FF9800'};">${capacity}% CLOSED</div>` : '';
 
+    // The stripes are background only and sit behind the cards. The reason is a sibling
+    // rather than a child of them, so it is never clipped to the block, and
+    // btPlaceHatchReasons() puts it where it can actually be read.
     const hatchHtml = isRestricted
-      ? `<div class="day-hatch-block" style="height:${capacity}%;min-height:60px;"><div class="day-hatch-reason">${closedReason}</div></div>`
+      ? `<div class="day-hatch-block" style="height:${capacity}%;min-height:60px;"></div>`
+        + (closedReason ? `<div class="day-hatch-reason">${btEscHtml(closedReason)}</div>` : '')
       : '';
 
     col.innerHTML = `
@@ -2232,7 +2285,7 @@ function btRenderBoard() {
       </div>
       ${isClosed ? `
         <div class="day-closed-body">
-          <div class="day-closed-reason">${closedReason||'Closed'}</div>
+          <div class="day-closed-reason">${btEscHtml(closedReason)||'Closed'}</div>
           ${dayJobs.length > 0 ? `<div class="day-closed-jobs">${dayJobs.length} job${dayJobs.length!==1?'s':''} hidden</div>` : ''}
         </div>
       ` : `
@@ -2276,6 +2329,57 @@ function btRenderBoard() {
         cc.lastElementChild && cc.lastElementChild.scrollIntoView({behavior:'smooth', block:'end'});
       });
     }
+  });
+
+  requestAnimationFrame(btPlaceHatchReasons);
+  setTimeout(btPlaceHatchReasons, 150);
+  if (!window.btHatchBound) {
+    window.btHatchBound = true;
+    window.addEventListener('resize', btHatchReflow, {passive: true});
+    window.addEventListener('scroll', btHatchReflow, {passive: true});
+  }
+}
+
+/* The stripes cover a share of the WHOLE column, and a column is as tall as the busiest
+   day of the week, so they routinely run a long way past the bottom of the window.
+   Centre the reason in the hatching you can SEE: the block, clipped above by the last
+   card and by the sticky header, and below by the foot of the window. Re-run on scroll,
+   so it holds the middle of whatever is on screen rather than the middle of the column. */
+function btPlaceHatchReasons() {
+  document.querySelectorAll('#btBoard .day-col-cards').forEach(cc => {
+    const block  = cc.querySelector('.day-hatch-block');
+    const reason = cc.querySelector('.day-hatch-reason');
+    if (!block || !reason) return;
+    const ccRect = cc.getBoundingClientRect();
+    const cards  = cc.querySelectorAll('.job-card');
+    const last   = cards[cards.length - 1];
+    const header = cc.closest('.day-col').querySelector('.day-col-header');
+
+    /* The hatching that is not sitting behind a job card. */
+    const hatchTop    = Math.max(
+      block.getBoundingClientRect().top,
+      last ? last.getBoundingClientRect().bottom : ccRect.top
+    );
+    const hatchBottom = ccRect.bottom;
+
+    /* ...and the part of THAT which is on screen, below the header stuck to the top. */
+    const seenTop    = Math.max(hatchTop, header ? header.getBoundingClientRect().bottom : 0);
+    const seenBottom = Math.min(hatchBottom, window.innerHeight);
+
+    /* Scrolled clear of the hatching altogether: park it in the middle of the block. */
+    const centre = seenBottom > seenTop
+      ? (seenTop + seenBottom) / 2
+      : (hatchTop + hatchBottom) / 2;
+    reason.style.top = Math.round(centre - ccRect.top) + 'px';
+  });
+}
+
+/* One placement per frame, however many scroll events the browser fires. */
+function btHatchReflow() {
+  if (btHatchReflow.tick) return;
+  btHatchReflow.tick = requestAnimationFrame(() => {
+    btHatchReflow.tick = 0;
+    btPlaceHatchReasons();
   });
 }
 
@@ -2961,7 +3065,11 @@ async function btSaveJob() {
     art_link:  btNormalizeArtPath(document.getElementById('btFArtLink').value),
     notes:     document.getElementById('btFNotes').value.trim(),
     caution:   document.getElementById('btFCaution').checked ? 1 : 0,
+    /* garment_type stays the card's single/first type - the card header, the
+       backups CSV and pre-0.60.1 readers all still use it. line_items is what
+       keeps each line's own type. */
     garment_type: (lineItems.length > 0 && lineItems[0].garment) ? lineItems[0].garment : btGetGarmentType(),
+    line_items: JSON.stringify(lineItems),
   };
   if (!btActiveJob && btUserName) payload.user_name = btUserName;
   if (!payload.customer || !payload.dept || !payload.status || !payload.due_date) {
@@ -4748,7 +4856,7 @@ async function btRestoreFromBackup(id, label) {
 /* ── TABS ── */
 /* Tabs that live inside the OTHER dropdown rather than on the bar itself.
    Add a tab here and it needs nothing else in this function. */
-const BT_MORE_TABS = { contacts: 'Contacts', exchanges: 'Exchanges', accounts: 'Accounts', omgscan: 'OMG Scanner', chipscan: 'Chipply Scanner', blanks: 'Blank Orders', bruceart: 'Bruce Art' };  // barcoder: 'Chipply Barcoder' — hidden
+const BT_MORE_TABS = { contacts: 'Contacts', exchanges: 'Exchanges', accounts: 'Accounts', omgscan: 'OMG Scanner', chipscan: 'Chipply Scanner', blanks: 'Blank Orders', bruceart: 'Bruce Art', followup: 'Follow Up', halftoner: 'Halftoner' };  // barcoder: 'Chipply Barcoder' — hidden
 
 function btToggleMore(e) {
   // Clicks on the menu items bubble up to this handler; ignore them so the
@@ -4823,6 +4931,23 @@ function btSwitchTab(tab, push) {
 
   // Bruce's SDK loads the first time the tab is actually visible.
   if (tab === 'bruceart' && window.btpBruceArtLoad) window.btpBruceArtLoad();
+
+  // BT Halftoner's previews were sized while hidden; redraw now the pane has a width.
+  if (tab === 'halftoner' && window.bthShow) window.bthShow();
+
+  // Follow Up reads the whole order history, so it only loads when opened.
+  if (tab === 'followup' && window.btpFollowUpLoad) window.btpFollowUpLoad();
+
+  btSetTitle(tab);
+}
+
+/* Name the browser tab, and say which portal tab it is sitting on, so a row of
+   them is readable. PHP sets the same string for the first paint; this keeps it
+   in step from here, since switching tabs never reloads the page. */
+function btSetTitle(tab) {
+  if (!BT_ROUTE.title) return;
+  const label = BT_ROUTE.labels && BT_ROUTE.labels[tab];
+  document.title = label ? label + ' · ' + BT_ROUTE.title : BT_ROUTE.title;
 }
 
 window.addEventListener('popstate', function() {
