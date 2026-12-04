@@ -2136,7 +2136,28 @@ async function btFetch(path, method, body) {
 function btNormalizeJob(j) {
   const location = j.location||'';
   let lineItems = [];
-  if (location.includes(' | ')) {
+  /* Per-line type is stored as JSON from 0.60.1. Before that the lines were
+     rebuilt by parsing `location` ("20 @ 1 | 22 @ 1"), which never carried a
+     type, so every line inherited the single job-level garment_type and a card
+     with Shirts on one line and Other on the next came back as Shirts twice.
+     Cards written before this column still take that path, which is why the
+     fallback stays rather than being replaced. */
+  const stored = j.line_items || j.lineItems || '';
+  if (typeof stored === 'string' && stored !== '') {
+    try {
+      const parsed = JSON.parse(stored);
+      if (Array.isArray(parsed) && parsed.length) {
+        lineItems = parsed.map(li => ({
+          qty:      (li && li.qty      != null) ? String(li.qty)      : '',
+          location: (li && li.location != null) ? String(li.location) : '',
+          garment:  (li && li.garment)          ? String(li.garment)  : ''
+        }));
+      }
+    } catch (e) { /* unreadable: fall through to the packed string */ }
+  }
+  if (lineItems.length) {
+    // already have them
+  } else if (location.includes(' | ')) {
     lineItems = location.split(' | ').map(part => {
       const m = part.match(/^(\d+)\s*@\s*(.*)$/);
       return m ? {qty:m[1], location:m[2].trim()} : {qty:'', location:part.trim()};
@@ -3069,7 +3090,11 @@ async function btSaveJob() {
     art_link:  btNormalizeArtPath(document.getElementById('btFArtLink').value),
     notes:     document.getElementById('btFNotes').value.trim(),
     caution:   document.getElementById('btFCaution').checked ? 1 : 0,
+    /* garment_type stays the card's single/first type - the card header, the
+       backups CSV and pre-0.60.1 readers all still use it. line_items is what
+       keeps each line's own type. */
     garment_type: (lineItems.length > 0 && lineItems[0].garment) ? lineItems[0].garment : btGetGarmentType(),
+    line_items: JSON.stringify(lineItems),
   };
   if (!btActiveJob && btUserName) payload.user_name = btUserName;
   if (!payload.customer || !payload.dept || !payload.status || !payload.due_date) {
