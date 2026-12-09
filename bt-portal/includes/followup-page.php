@@ -575,6 +575,15 @@ function btp_follow_up_shortcode() {
       <button type="button" class="fu-pill" data-filter="ignored">Ignored</button>
       <button type="button" class="fu-pill" data-filter="all">All</button>
     </div>
+    <label class="fu-amt">Last ordered within
+      <select id="fuYears">
+        <option value="1" selected>1 year</option>
+        <option value="2">2 years</option>
+        <option value="3">3 years</option>
+        <option value="4">4 years</option>
+        <option value="99">5+ years</option>
+      </select>
+    </label>
     <label class="fu-amt">Last order under $<input type="number" id="fuUnder" min="0" step="1" inputmode="decimal" placeholder="any"></label>
     <button type="button" class="fu-btn fu-bulk" id="fuBulk" hidden></button>
   </div>
@@ -615,6 +624,8 @@ function btp_follow_up_shortcode() {
   font-size:14px; font-weight:700; letter-spacing:.06em; text-transform:uppercase; color:var(--g600); }
 #btp-fu .fu-amt input { width:80px; border:1.5px solid var(--line); border-radius:6px; padding:4px 7px;
   font-family:'Barlow',sans-serif; font-size:15px; }
+#btp-fu .fu-amt select { border:1.5px solid var(--line); border-radius:6px; padding:4px 7px;
+  font-family:'Barlow',sans-serif; font-size:15px; background:#fff; color:var(--navy-d); }
 #btp-fu .fu-bulk { padding:4px 12px; }
 #btp-fu .fu-bulk.arm { background:var(--pink); border-color:var(--pink); color:#fff; }
 #btp-fu .fu-status { font-size:14px; color:var(--g600); margin-bottom:7px; }
@@ -727,6 +738,8 @@ function btp_follow_up_shortcode() {
   var cards = [];
   var filter = 'open';
   var under = null;                   /* "Last order under $" box, null = off */
+  var years = 1;                      /* "Last ordered within" - 1 year by default */
+  var lastPayload = null;             /* the last /followup/cards reply, for the status line */
   var openKey = null;                 /* which row is expanded */
   var collapsed = {};                 /* which groups are rolled up */
   var drafts = {};                    /* unsent edits, kept across a re-render */
@@ -772,6 +785,24 @@ function btp_follow_up_shortcode() {
     return c.status === 'reordered' || c.status === 'not_this_year' || c.status === 'ignored';
   }
 
+  /* How many years back an event's last order sits.
+     The anniversary roll means last_due and next_due are always a whole
+     number of years apart, so subtracting the year parts is exact where a
+     day count is not: an order 354 days old is one year back, not zero. */
+  function btFuYearsSince(e) {
+    var a = parseInt(String(e && e.last_due || '').slice(0, 4), 10);
+    var b = parseInt(String(e && e.next_due || '').slice(0, 4), 10);
+    if (!a || !b) return 0;
+    return b - a;
+  }
+
+  /* Inside the "Last ordered within" window?
+     "5+ years" carries the value 99 rather than a flag, because no event is
+     99 anniversaries old - so "no limit" needs no special case here. */
+  function btFuWithinYears(e, yrs) {
+    return btFuYearsSince(e) <= yrs;
+  }
+
   /* An event's amount is its last order, the one on the row. A card passes
      when any of its events is under, and the bulk button only touches those
      events, so a cheap one-off does not take a big yearly order with it. */
@@ -780,8 +811,15 @@ function btp_follow_up_shortcode() {
     return c.events.filter(function (e) { return Number(e.orders[0].total || 0) < under; });
   }
 
+  /* Both filters at once. Everything that asks "what is this card showing?"
+     goes through here, so the row, the bulk button and the count cannot
+     disagree about which events are on screen. */
+  function visibleEvents(c) {
+    return underEvents(c).filter(function (e) { return btFuWithinYears(e, years); });
+  }
+
   function matches(c) {
-    if (under !== null && !underEvents(c).length) return false;
+    if (!visibleEvents(c).length) return false;
     return matchesPill(c);
   }
 
@@ -801,8 +839,9 @@ function btp_follow_up_shortcode() {
   }
 
   /* The order whose number and nickname stand for the whole row. */
-  /* With the amount box set, the row shows the event that matched it. */
-  function leadEvent(c) { return underEvents(c)[0] || c.events[0]; }
+  /* The row shows an event that actually passed the filters, not the first
+     one on the card, so what is on screen is what was matched. */
+  function leadEvent(c) { return visibleEvents(c)[0] || c.events[0]; }
   function leadOrder(c) { return leadEvent(c).orders[0]; }
 
   /* What Never again will actually stop, named, because "ignore" on its own
@@ -944,9 +983,27 @@ function btp_follow_up_shortcode() {
 
     body.innerHTML = html;
     cardWrap.innerHTML = cardsHtml;
-    document.getElementById('fuNone').hidden = shown.length > 0;
+    var none = document.getElementById('fuNone');
+    none.hidden = shown.length > 0;
+    if (!none.hidden) none.textContent = emptyText();
     if (openKey) loadDraft(openKey);
     updateBulk(shown);
+    setStatusLine();
+  }
+
+  /* An empty list because of the time frame reads as "there is nobody left
+     to chase", which is wrong, and sends somebody looking for a bug. Name
+     what is being held back and how to see it. */
+  function emptyText() {
+    var hidden = cards.filter(function (c) {
+      if (!matchesPill(c)) return false;
+      if (visibleEvents(c).length) return false;
+      return underEvents(c).some(function (e) { return !btFuWithinYears(e, years); });
+    }).length;
+    if (!hidden) return 'Nobody to chase here.';
+    return hidden + (hidden === 1 ? ' customer has' : ' customers have')
+      + ' not ordered within ' + (years === 1 ? '1 year' : years + ' years')
+      + '. Widen "Last ordered within" to see them.';
   }
 
   /* ── bulk Never again for whatever the amount filter is showing ── */
@@ -954,7 +1011,7 @@ function btp_follow_up_shortcode() {
   function bulkPlan(shown) {
     var undo = filter === 'ignored', items = [];
     shown.forEach(function (c) {
-      underEvents(c).forEach(function (e) {
+      visibleEvents(c).forEach(function (e) {
         if (!!e.ignored !== undo) return;
         items.push({ contact_email: c.contact_email, cycle_year: c.cycle_year,
                      event_key: e.event_key, event_label: e.event });
@@ -977,6 +1034,12 @@ function btp_follow_up_shortcode() {
     if (bulkTimer) { clearTimeout(bulkTimer); bulkTimer = null; }
     document.getElementById('fuBulk').classList.remove('arm');
   }
+
+  document.getElementById('fuYears').addEventListener('change', function () {
+    years = parseInt(this.value, 10) || 1;
+    disarm();
+    render();
+  });
 
   document.getElementById('fuUnder').addEventListener('input', function () {
     var v = this.value.trim();
@@ -1013,9 +1076,15 @@ function btp_follow_up_shortcode() {
       .then(function () { b.disabled = false; updateBulk(); });
   });
 
-  function setStatusLine(d) {
+  /* Counted off the filtered list, not the whole set. With a time frame on
+     by default the two differ constantly, and a header that says 30 above
+     four rows reads as a bug in the list. */
+  function setStatusLine() {
+    var d = lastPayload || {};
     var s = d.sync || {}, bits = [];
-    bits.push(cards.length + ' customer(s) in the next ' + d.window + ' days');
+    var shown = cards.filter(matches).length;
+    bits.push((shown === cards.length ? cards.length : shown + ' of ' + cards.length)
+      + ' customer(s) in the next ' + d.window + ' days');
     if (s.orders != null) bits.push(s.orders + ' past orders synced');
     if (!s.enabled) bits.push('sync is OFF');
     else if (s.mode === 'backfill') bits.push('still backfilling from Printavo');
@@ -1026,8 +1095,8 @@ function btp_follow_up_shortcode() {
   function load() {
     return api('/followup/cards').then(function (d) {
       cards = d.cards || [];
+      lastPayload = d;
       document.getElementById('fuMailWarn').hidden = !!d.mail_ready;
-      setStatusLine(d);
       render();
     }).catch(function (e) {
       document.getElementById('fuStatus').textContent = 'Could not load the list: ' + e.message;

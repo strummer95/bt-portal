@@ -5,7 +5,7 @@ contacts, exchange tracking, vendors, OMG and Chipply scanners, Blank Orders, BT
 `[bt_schedule]` shortcode.
 
 - Site: boomerts.com, page `/employees/`
-- Current version: **0.60.2**. Constant `BTP_VERSION`, function prefix `btp_`.
+- Current version: **0.60.3**. Constant `BTP_VERSION`, function prefix `btp_`.
 - Repo: `strummer95/bt-portal`
 
 ## Environment (read this before anything else)
@@ -45,6 +45,16 @@ Steps:
 6. Commit and push to `main`.
 7. Dillon goes to **BT Portal → Check for updates** (the panel at the bottom of the
    BT Portal page), then **Plugins → Update Now**.
+
+Run `php tests/release.test.php` before you commit. It checks all four spots agree, that
+both zips exist and declare the right version inside, and that the manifest still parses.
+
+**`changelog` in `manifest.json` is ONE HTML STRING, not a list.** The 0.60.2 release
+prepended an entry to it as though it were a list, which exploded the whole history into
+83,088 single-character entries and took the file from 83 KB to 749 KB. The version and the
+download URL were still right, so the update itself worked and nothing looked wrong until
+somebody opened the Updates panel. Prepend with string concatenation:
+`m['changelog'] = new_entry + m['changelog']`. The release test now fails on that shape.
 
 Why versioned zips and not GitHub Releases: `uploads.github.com` is blocked from the
 container, so release assets cannot be attached. The updater reads `manifest.json` through
@@ -494,6 +504,37 @@ button (`POST /followup/ignore-bulk`, items of email + cycle + event key, cap 10
 events that are under, so a $45 polo does not take an $850 yearly order on the same card with it.
 On the Ignored pill the same button undoes. Bulk is click-twice-within-5s, not a popup. The page's
 `.fu-btn` click handler is scoped to `[data-act]` so it does not swallow the bulk button.
+
+### Time frame filter (0.60.3)
+
+`btp_fu_next_anniversary()` rolls a due date forward to the next time that date comes round,
+**for ever**. An event last ordered in 2021 and never repeated still produced a card every
+year, so people who stopped ordering years ago sat in the list next to the ones who ordered
+last season. Dillon: "i dont want to see stuff from 2 years ago by default".
+
+`Last ordered within` (`#fuYears`) sits with the amount box: 1 year (default), 2, 3, 4, 5+.
+
+- **Client side, like the amount box.** The server still sends every due card; nothing about
+  `btp_fu_build_cards()` or the REST payload changed.
+- **The age is counted off the YEAR PARTS of `last_due` and `next_due`, not a day count.**
+  The anniversary roll makes them a whole number of years apart by construction, so the
+  subtraction is exact. An order 354 days old is one year back; a day count would floor it
+  to zero and the default would hide the very people it is meant to show.
+- **"5+ years" carries the value 99**, not a flag. No event is 99 anniversaries old, so "no
+  limit" falls out of the same `<=` test and there is no special case to get wrong.
+- **Widening is cumulative.** 3 years means the last three years, not only the third.
+- `visibleEvents()` is the one gate - age and amount together. The row's lead event, the
+  bulk Never again plan, and the count all read it, so what is on screen, what the header
+  claims and what the bulk button would touch cannot disagree. Do not let any of them go
+  back to reading `underEvents()` directly.
+- **The status line counts the filtered list** (`4 of 30 customer(s)`), and `setStatusLine()`
+  is called from `render()` rather than only from `load()` for that reason. With a filter on
+  by default, a header claiming 30 above four rows reads as a broken list.
+- An empty list says how many people the time frame is holding back and how to see them,
+  rather than "Nobody to chase here" - which would be a lie, and sends somebody hunting for
+  a bug that is not there.
+- `tests/followup-years.test.js` lifts the two rules out of the page and covers the 354-day
+  case, the cumulative widening, and 5+ meaning no limit.
 
 ## Other > Halftoner (0.60.0)
 
