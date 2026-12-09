@@ -145,6 +145,11 @@ add_action('init', 'btp_fu_install', 2);
    ========================================================================= */
 
 function btp_fu_window_days() { return max(1, (int) get_option('btp_fu_window_days', 45)); }
+/* How far PAST last year's date a customer is still worth chasing. The list
+   used to start at today, so an event whose date came round last week fell
+   off it entirely and the top of the list was never the one that needs
+   doing first. Dillon: "i want it to go 1 year and 2 week back". */
+function btp_fu_lookback_days() { return max(0, (int) get_option('btp_fu_lookback_days', 14)); }
 function btp_fu_store_weeks() { return max(0, (int) get_option('btp_fu_store_weeks', 6)); }
 function btp_fu_sender()      { return trim((string) get_option('btp_fu_sender', 'orders@boomerts.com')); }
 
@@ -357,6 +362,23 @@ function btp_fu_unignore($email, $event_key) {
  * is real and still wants an email. Returns Y-m-d, or '' if the date is junk.
  */
 function btp_fu_next_anniversary($due_date, $today) {
+    return btp_fu_anniversary_from($due_date, $today, 0);
+}
+
+/**
+ * The nearest anniversary that is not already more than $lookback days gone.
+ *
+ * With $lookback 0 this is "the next one", which is what it always was. With
+ * 14 it will hand back a date up to a fortnight in the PAST, which is the
+ * whole point: those are the ones that need calling today, and they used to
+ * vanish from the list on the morning the date passed.
+ *
+ * The loop starts a year EARLY, not at this year, because in January the
+ * anniversary that just went by belongs to last year: on 2027-01-05 a
+ * December 28th event's nearest date is 2026-12-28, which a loop beginning
+ * at 2027 never considers.
+ */
+function btp_fu_anniversary_from($due_date, $today, $lookback = 0) {
     /* An empty string is 'now' to date_create_immutable, not a failure, so a
        row with no due date would otherwise come back as due today. */
     if (!btp_fu_is_ymd($due_date) || !btp_fu_is_ymd($today)) return '';
@@ -364,16 +386,21 @@ function btp_fu_next_anniversary($due_date, $today) {
     $now = date_create_immutable((string) $today);
     if (!$due || !$now) return '';
 
+    $lookback = max(0, (int) $lookback);
+    $floor    = $lookback
+        ? $now->sub(new DateInterval('P' . $lookback . 'D'))->format('Y-m-d')
+        : $now->format('Y-m-d');
+
     $m = (int) $due->format('n');
     $d = (int) $due->format('j');
 
-    for ($i = 0; $i <= 1; $i++) {
+    for ($i = -1; $i <= 1; $i++) {
         $y     = (int) $now->format('Y') + $i;
         $m_use = $m;
         $d_use = $d;
         if ($m === 2 && $d === 29 && !checkdate(2, 29, $y)) { $m_use = 3; $d_use = 1; }
         $cand = sprintf('%04d-%02d-%02d', $y, $m_use, $d_use);
-        if ($cand >= $now->format('Y-m-d')) return $cand;
+        if ($cand >= $floor) return $cand;
     }
     return '';
 }
@@ -391,16 +418,18 @@ function btp_fu_days_between($from, $to) {
 }
 
 /** Days out if the event is inside the window, otherwise null. */
-function btp_fu_days_out_if_due($last_due, $today, $window_days) {
-    $next = btp_fu_next_anniversary($last_due, $today);
+function btp_fu_days_out_if_due($last_due, $today, $window_days, $lookback_days = 0) {
+    $lookback = max(0, (int) $lookback_days);
+    $next = btp_fu_anniversary_from($last_due, $today, $lookback);
     if ($next === '') return null;
     $out = btp_fu_days_between($today, $next);
-    if ($out === null || $out < 0 || $out > $window_days) return null;
+    if ($out === null || $out < -$lookback || $out > $window_days) return null;
     return $out;
 }
 
 /** Which filter bucket a number of days out belongs to. */
 function btp_fu_bucket($days_out) {
+    if ($days_out < 0)   return 'passed';
     if ($days_out <= 7)  return 'due_now';
     if ($days_out <= 14) return 'two_weeks';
     return 'later';
@@ -417,10 +446,11 @@ function btp_fu_bucket($days_out) {
  * LAST order decides", and expressing that plus the anniversary roll in
  * portable SQL costs more than it saves on a table this size.
  */
-function btp_fu_build_cards($today = '', $window_days = 0) {
+function btp_fu_build_cards($today = '', $window_days = 0, $lookback_days = null) {
     global $wpdb;
     $today       = $today ?: btp_fu_today();
     $window_days = $window_days ?: btp_fu_window_days();
+    $lookback    = ($lookback_days === null) ? btp_fu_lookback_days() : max(0, (int) $lookback_days);
     $orders      = btp_fu_table('orders');
 
     $rows = $wpdb->get_results(
@@ -429,14 +459,15 @@ function btp_fu_build_cards($today = '', $window_days = 0) {
     );
     if (!$rows) return array();
 
-    return btp_fu_cards_from_rows($rows, $today, $window_days, btp_fu_ignored_set());
+    return btp_fu_cards_from_rows($rows, $today, $window_days, btp_fu_ignored_set(), $lookback);
 }
 
 /**
  * Pure: rows in, cards out. Split off the query so the rules can be tested
  * without a database.
  */
-function btp_fu_cards_from_rows($rows, $today, $window_days, $ignored = array()) {
+function btp_fu_cards_from_rows($rows, $today, $window_days, $ignored = array(), $lookback_days = 0) {
+    $lookback = max(0, (int) $lookback_days);
     $by_person  = array();   // email => rows
     $by_company = array();   // company key => rows
 
@@ -462,14 +493,14 @@ function btp_fu_cards_from_rows($rows, $today, $window_days, $ignored = array())
             usort($group, function ($a, $b) { return strcmp((string) $a['due_at'], (string) $b['due_at']); });
             $last = $group[count($group) - 1];
 
-            $days_out = btp_fu_days_out_if_due($last['due_at'], $today, $window_days);
+            $days_out = btp_fu_days_out_if_due($last['due_at'], $today, $window_days, $lookback);
             if ($days_out === null) continue;
 
             $due_events[] = array(
                 'event'     => btp_fu_event_label($last),
                 'event_key' => $key,
                 'last_due'  => $last['due_at'],
-                'next_due'  => btp_fu_next_anniversary($last['due_at'], $today),
+                'next_due'  => btp_fu_anniversary_from($last['due_at'], $today, $lookback),
                 'days_out'  => $days_out,
                 'ignored'   => !empty($ignored[btp_fu_ignore_key($last['contact_email'], $key)]),
                 'orders'    => array_map('btp_fu_order_out', array_reverse($group)),

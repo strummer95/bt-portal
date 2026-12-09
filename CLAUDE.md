@@ -5,7 +5,7 @@ contacts, exchange tracking, vendors, OMG and Chipply scanners, Blank Orders, BT
 `[bt_schedule]` shortcode.
 
 - Site: boomerts.com, page `/employees/`
-- Current version: **0.60.3**. Constant `BTP_VERSION`, function prefix `btp_`.
+- Current version: **0.60.4**. Constant `BTP_VERSION`, function prefix `btp_`.
 - Repo: `strummer95/bt-portal`
 
 ## Environment (read this before anything else)
@@ -375,8 +375,8 @@ Microsoft Graph), `includes/followup-page.php` (REST, admin screen, `[bt_follow_
 No AI anywhere in this feature.
 
 - **Who shows up.** Orders group into (contact email, event) and the group's **last** order decides:
-  its month and day rolled forward to the next time that date comes round, due if that lands 0 to
-  `btp_fu_window_days` (45) days out. Checking the last order and not any order is what stops an
+  its month and day rolled to the nearest time that date comes round, due if that lands between
+  `btp_fu_lookback_days` (14) days PAST and `btp_fu_window_days` (45) days out. Checking the last order and not any order is what stops an
   event that already moved to June from reappearing every November - there is a test for exactly
   that. A **card is a person**, not an event, so somebody running three teams gets one card and one
   email listing all three, and the card sorts on its soonest event.
@@ -504,6 +504,37 @@ button (`POST /followup/ignore-bulk`, items of email + cycle + event key, cap 10
 events that are under, so a $45 polo does not take an $850 yearly order on the same card with it.
 On the Ignored pill the same button undoes. Bulk is click-twice-within-5s, not a popup. The page's
 `.fu-btn` click handler is scoped to `[data-act]` so it does not swallow the bulk button.
+
+### The list starts BEFORE last year's date (0.60.4)
+
+`btp_fu_next_anniversary()` only ever returned a future date and
+`btp_fu_days_out_if_due()` threw away anything negative, so a customer fell off the list on
+the morning their date went by. The person most worth calling vanished, and the top of the
+list was always somebody whose date had not arrived. Dillon: "i want it to go 1 year and 2
+week back, and then keep going from there ... so the top one should be from about 54 weeks
+ago ... so i can see whats coming up". He corrected himself mid-thought, and the correction
+is the spec: from 54 weeks ago the list moves **forward** in time, not further back.
+
+- `btp_fu_anniversary_from($due, $today, $lookback)` is the real function now;
+  `btp_fu_next_anniversary()` is a wrapper passing 0, so every old caller behaves as before.
+- **Its loop starts a year EARLY (`$i = -1`), not at the current year.** In January the
+  nearest anniversary belongs to *last* year: on 2027-01-05 a December 28th event's nearest
+  date is 2026-12-28, which a loop beginning at 2027 can never reach. Without that the
+  lookback silently does nothing for the first fortnight of every year.
+- `days_out` can now be **negative**, and `btp_fu_bucket()` gives those their own
+  `passed` bucket. **A bucket with no entry in the JS `GROUPS` list renders nowhere**, so
+  adding a bucket means adding it there too - and to the filter pills.
+- `cycle_year` comes off `next_due`, so a passed card keeps the SAME key it had in the
+  45 days before the date (`email|2026`, not `|2027`). That is what makes "Emailed" on the
+  20th still show on the 26th. Changing how `next_due` is derived would silently orphan
+  every stored card state.
+- Sorting did not change: cards were always ordered by `next_due` ascending, which is
+  already forward in time. Only the start of the range moved.
+- The status line says both ends ("14 days past to 45 days ahead"); "in the next 45 days"
+  stopped being true.
+- `tests/followup-lookback.test.php` runs the real builder with no WordPress and no clock,
+  and fails four ways on the 0.60.3 source. The behavioural checks come first on purpose so
+  that run reports real failures rather than a fatal on a missing function.
 
 ### Time frame filter (0.60.3)
 

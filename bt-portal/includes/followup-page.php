@@ -76,6 +76,7 @@ function btp_rest_fu_cards() {
         'cards'      => $out,
         'today'      => btp_fu_today(),
         'window'     => btp_fu_window_days(),
+        'lookback'   => btp_fu_lookback_days(),
         'mail_ready' => btp_fu_mail_ready(),
         'sync'       => btp_fu_sync_public_state(),
     ), 200);
@@ -345,6 +346,7 @@ function btp_fu_admin_page() {
     if (isset($_POST['btp_fu_save']) && check_admin_referer('btp_fu_save')) {
         update_option('btp_fu_window_days', max(1, (int) $_POST['btp_fu_window_days']));
         update_option('btp_fu_store_weeks', max(0, (int) $_POST['btp_fu_store_weeks']));
+        update_option('btp_fu_lookback_days', max(0, (int) $_POST['btp_fu_lookback_days']));
         update_option('btp_fu_sender', sanitize_email(wp_unslash($_POST['btp_fu_sender'])));
         update_option('btp_fu_template', wp_unslash($_POST['btp_fu_template']));
         update_option('btp_fu_store_line', wp_unslash($_POST['btp_fu_store_line']));
@@ -464,6 +466,13 @@ function btp_fu_admin_page() {
                     </td>
                 </tr>
                 <tr>
+                    <th scope="row"><label for="btp_fu_lookback_days">Keep them on the list this many days after</label></th>
+                    <td>
+                        <input type="number" min="0" max="180" id="btp_fu_lookback_days" name="btp_fu_lookback_days" value="<?php echo esc_attr(btp_fu_lookback_days()); ?>" class="small-text">
+                        <p class="description">Last year's date going by is not a reason to stop calling, so the list starts this far before it and works forward. These sit at the top under <b>Date already passed</b>. 0 drops them the morning the date passes, which is how it used to behave.</p>
+                    </td>
+                </tr>
+                <tr>
                     <th scope="row"><label for="btp_fu_store_weeks">Offer an online store when the event is at least</label></th>
                     <td>
                         <input type="number" min="0" max="52" id="btp_fu_store_weeks" name="btp_fu_store_weeks" value="<?php echo esc_attr(btp_fu_store_weeks()); ?>" class="small-text"> weeks out
@@ -567,6 +576,7 @@ function btp_follow_up_shortcode() {
     <div class="fu-title">FOLLOW <span>Up</span></div>
     <div class="fu-filters" id="fuFilters">
       <button type="button" class="fu-pill active" data-filter="open">To chase</button>
+      <button type="button" class="fu-pill" data-filter="passed">Passed</button>
       <button type="button" class="fu-pill" data-filter="due_now">Due now</button>
       <button type="button" class="fu-pill" data-filter="two_weeks">Next 2 weeks</button>
       <button type="button" class="fu-pill" data-filter="later">Later</button>
@@ -775,6 +785,7 @@ function btp_follow_up_shortcode() {
     ignored: 'Ignored'
   };
   var GROUPS = [
+    { key: 'passed',    label: 'Date already passed' },
     { key: 'due_now',   label: 'Due now' },
     { key: 'two_weeks', label: 'Next 2 weeks' },
     { key: 'later',     label: 'Later' }
@@ -1083,8 +1094,12 @@ function btp_follow_up_shortcode() {
     var d = lastPayload || {};
     var s = d.sync || {}, bits = [];
     var shown = cards.filter(matches).length;
+    /* "in the next 45 days" stopped being true once the list reaches back
+       past last year's date, so say both ends of it. */
+    var span = d.lookback ? (d.lookback + ' days past to ' + d.window + ' days ahead')
+                          : ('in the next ' + d.window + ' days');
     bits.push((shown === cards.length ? cards.length : shown + ' of ' + cards.length)
-      + ' customer(s) in the next ' + d.window + ' days');
+      + ' customer(s)' + (d.lookback ? ', ' : ' ') + span);
     if (s.orders != null) bits.push(s.orders + ' past orders synced');
     if (!s.enabled) bits.push('sync is OFF');
     else if (s.mode === 'backfill') bits.push('still backfilling from Printavo');
