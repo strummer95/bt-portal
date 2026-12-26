@@ -5,7 +5,7 @@ contacts, exchange tracking, vendors, OMG and Chipply scanners, Blank Orders, BT
 `[bt_schedule]` shortcode.
 
 - Site: boomerts.com, page `/employees/`
-- Current version: **0.60.4**. Constant `BTP_VERSION`, function prefix `btp_`.
+- Current version: **0.61.0**. Constant `BTP_VERSION`, function prefix `btp_`.
 - Repo: `strummer95/bt-portal`
 
 ## Environment (read this before anything else)
@@ -142,6 +142,61 @@ Portal logins replaced a shared WordPress page password and a "Who are you?" nam
   emailed. No links to expire. Characters ambiguous when read aloud (O/0, I/1) are avoided.
 - Five failed attempts triggers a 15 minute cooldown; **Unlock** on Portal Users clears it.
 - The portal page is excluded from page caching, since it renders the signed-in name.
+- The login field reads "Username or email" (0.61.0) and accepts either — `sanitize_user()`
+  passes `@`/`.` through untouched, and WP core's `authenticate` filter chain already resolves
+  an email to the matching account, so `wp_signon()` needed no change, only the label.
+- **Forgot password (0.61.0, AUTH-1).** `btp_forgot_form_html()` / `btp_handle_forgot()` in
+  `users.php` is a portal-native `?btp_action=forgot` screen, reached from "Forgot your
+  password?" on the login screen and "SEND ME A NEW LINK" on an expired set-password link.
+  It does not invent a second token system: it still calls core's `retrieve_password()`, which
+  is already a random key, sha256-hashed via `wp_hash_password()`, 1-hour TTL
+  (`password_reset_expiration`), single-use, and already redirected to the portal's own
+  set-password screen by the existing `btp_reset_message` filter. What this adds on top:
+  - Identical response ("If that account has portal access, a reset link is on its way")
+    whether the identifier matches no account, an account with no portal access, or a real
+    portal account — core's own lost-password screen instead answers "Invalid username or
+    email", which is an existence leak by wording.
+  - Rate limiting on the request itself, which core has none of: 3 attempts per account per
+    hour, 10 per IP per 15 minutes (`btp_forgot_rate_limited`/`_bump`), transient-based like
+    the existing failed-login cooldown. A rate-limited request still shows the success message,
+    on purpose — a different message under rate-limiting would itself leak existence.
+  - Accepts username or email (`btp_find_user_by_login_or_email`), matching the login field.
+  - **wp-login.php?action=lostpassword still exists and is not rate-limited by this plugin.**
+    It's WP core, reachable directly, and this plugin can't disable it without blocking
+    WordPress administrators out of their own lost-password flow. Everyone with portal access
+    is also a WP user, so in principle someone could bypass the portal's cooldown by using the
+    bare core URL instead. Left alone rather than patched blind: throttling a core AJAX/POST
+    hook from a plugin, untestable against real WP core in this environment, on a site with no
+    shell access to fix a mistake, was judged riskier than the gap itself. Flagged for Dillon.
+
+### Google sign-in (0.60.0)
+
+Verified against Google's own `tokeninfo` endpoint (`btp_verify_google_id_token()` in
+`users.php`) — aud/iss/exp/`email_verified` all checked — rather than local JWKS, so there is
+no new dependency in the zip. `BTP_GOOGLE_CLIENT_ID` (wp-config) or the `btp_google_client_id`
+option (set on **BT Portal → Portal Users**, WordPress admin only) holds the OAuth Web client
+ID; it is not a secret, it ships to the browser by design. The button is hidden everywhere
+until one is set.
+
+First sign-in auto-links onto an existing portal account only when the verified Google email
+matches that account's own email and it has no Google link yet — never by email alone without
+that match, never creating a new account. After that, sign-in is by `sub` alone and always
+"remembered" (`wp_set_auth_cookie($id, true, ...)`, no checkbox on this path). The in-portal
+account panel (open from the header name) also offers **Link Google account** / **Unlink**
+while already signed in with a password; linking there has no email-match requirement, only a
+409 if that Google `sub` is already linked to a *different* portal account. Unlinking never
+locks anyone out — the password still works. A failed Google sign-in buys the same per-IP 15
+minute cooldown as a failed password one, keyed separately so the two don't share a budget.
+
+The sub -> user mapping lives in its own table (`wp_btp_google_links`, `PRIMARY KEY
+(google_sub)`), not usermeta: usermeta has no cross-row unique index, so a plain
+check-then-`update_user_meta()` left a race where two concurrent claims (e.g. the login
+auto-link and the account panel's Link button firing at once) could both see "unclaimed" and
+both win, linking one Google account to two portal logins. `btp_google_sub_claim()` does a
+single `INSERT ... ON DUPLICATE KEY UPDATE` instead, so the table's own key decides the one
+winner. The cooldown counters (`btp_bump_fail_counter()`) use the same atomic-upsert idiom for
+the same reason — plain `get_transient()`/`set_transient()` is a read-then-write, so concurrent
+failures can undercount and stretch past 5 attempts before locking.
 
 ## Security issue fixed, pending Dillon's confirmation before deploy
 
@@ -164,6 +219,15 @@ outside this org's repos, so **Dillon should confirm nothing public depends on a
 access to these specific routes before this ships.** The exchange routes and the Woo
 order-completion route still use the nonce-only `btp_ex_perm`/`btp_woo_perm` model, since
 those are the ones confirmed customer-facing.
+
+## Secrets (this repo is public)
+
+No password, login, token or key goes in this repo, not even in a seed or a note. Vendor
+passwords are typed into the Vendors tab (stored encrypted). API keys go in wp-config.php
+constants (`BTP_ANTHROPIC_KEY`, `BTP_PRINTAVO_TOKEN`) or in the encrypted options the admin
+pages save. Never set `BT_VENDOR_KEY` to a new value on a live site: every stored password
+would stop decrypting. `includes/updater.php` only accepts a `download_url` on
+`raw.githubusercontent.com/strummer95/bt-portal/`.
 
 ## A new column needs a NEW migration gate (0.60.2)
 
