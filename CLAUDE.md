@@ -169,6 +169,35 @@ Portal logins replaced a shared WordPress page password and a "Who are you?" nam
     hook from a plugin, untestable against real WP core in this environment, on a site with no
     shell access to fix a mistake, was judged riskier than the gap itself. Flagged for Dillon.
 
+### Google sign-in (0.60.0)
+
+Verified against Google's own `tokeninfo` endpoint (`btp_verify_google_id_token()` in
+`users.php`) — aud/iss/exp/`email_verified` all checked — rather than local JWKS, so there is
+no new dependency in the zip. `BTP_GOOGLE_CLIENT_ID` (wp-config) or the `btp_google_client_id`
+option (set on **BT Portal → Portal Users**, WordPress admin only) holds the OAuth Web client
+ID; it is not a secret, it ships to the browser by design. The button is hidden everywhere
+until one is set.
+
+First sign-in auto-links onto an existing portal account only when the verified Google email
+matches that account's own email and it has no Google link yet — never by email alone without
+that match, never creating a new account. After that, sign-in is by `sub` alone and always
+"remembered" (`wp_set_auth_cookie($id, true, ...)`, no checkbox on this path). The in-portal
+account panel (open from the header name) also offers **Link Google account** / **Unlink**
+while already signed in with a password; linking there has no email-match requirement, only a
+409 if that Google `sub` is already linked to a *different* portal account. Unlinking never
+locks anyone out — the password still works. A failed Google sign-in buys the same per-IP 15
+minute cooldown as a failed password one, keyed separately so the two don't share a budget.
+
+The sub -> user mapping lives in its own table (`wp_btp_google_links`, `PRIMARY KEY
+(google_sub)`), not usermeta: usermeta has no cross-row unique index, so a plain
+check-then-`update_user_meta()` left a race where two concurrent claims (e.g. the login
+auto-link and the account panel's Link button firing at once) could both see "unclaimed" and
+both win, linking one Google account to two portal logins. `btp_google_sub_claim()` does a
+single `INSERT ... ON DUPLICATE KEY UPDATE` instead, so the table's own key decides the one
+winner. The cooldown counters (`btp_bump_fail_counter()`) use the same atomic-upsert idiom for
+the same reason — plain `get_transient()`/`set_transient()` is a read-then-write, so concurrent
+failures can undercount and stretch past 5 attempts before locking.
+
 ## Security issue fixed, pending Dillon's confirmation before deploy
 
 `includes/rest.php` used to register the legacy `boomerts/v1` routes with
