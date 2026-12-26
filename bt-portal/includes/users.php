@@ -414,6 +414,12 @@ function btp_google_sub_release($user_id) {
  */
 function btp_bump_fail_counter($key, $ttl) {
     global $wpdb;
+    // With a persistent object cache, transients never touch the options table, so
+    // the upsert below would be invisible to get_transient() and nothing would lock.
+    if (wp_using_ext_object_cache()) {
+        set_transient($key, (int) get_transient($key) + 1, $ttl);
+        return;
+    }
     $name = '_transient_' . $key;
     $wpdb->query($wpdb->prepare(
         "INSERT INTO {$wpdb->options} (option_name, option_value, autoload) VALUES (%s, '1', 'no')
@@ -425,6 +431,10 @@ function btp_bump_fail_counter($key, $ttl) {
     $timeout_name = '_transient_timeout_' . $key;
     if (get_option($timeout_name) === false) add_option($timeout_name, time() + $ttl, '', 'no');
 }
+
+// A deleted WordPress user must not keep holding a Google identity, or that
+// person could never link it to a replacement account.
+add_action('delete_user', 'btp_google_sub_release');
 
 function btp_handle_google_login() {
     if (empty($_POST['btp_google_submit']) || empty($_POST['btp_google_credential'])) return;
