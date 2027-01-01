@@ -51,7 +51,7 @@
  * can be corrected by hand. Reading a page again replaces every line that
  * came from that page, corrections included, because there is no reliable
  * way to pair a corrected line with its fresh reading; the screen warns
- * first. Lines added by hand belong to no page and are never touched.
+ * first, also for lines left out or ticked off. Lines added by hand belong to no page and are never touched.
  *
  * Photos are stored under uploads/btp-blanks/<batch>/ with random names and
  * served only through the signed-in REST route. Bitnami turns .htaccess off,
@@ -1581,6 +1581,12 @@ function btp_blank_orders_shortcode() {
 
   /* ── actions ────────────────────────────────────────────────────────── */
 
+  /* A corrected, added-to, left-out or ticked line is work a new read throws away. */
+  function okToReread(id) {
+    var worked = S.items.some(function (it) { return it.page_id === id && (+it.manual || +it.excluded || +it.checked); });
+    return !worked || window.confirm('Reading page ' + pageNo(id) + ' again replaces its lines. Your corrections, left-out lines and check marks on it are lost, and left-out lines count again. Go ahead?');
+  }
+
   function readEditor(box) {
     var o = {};
     box.querySelectorAll('[data-f]').forEach(function (inp) { o[inp.dataset.f] = inp.value; });
@@ -1607,7 +1613,7 @@ function btp_blank_orders_shortcode() {
     if (!act && t.dataset.page) { openPage(+t.dataset.page); return; }
 
     if (act === 'view') { openPage(+t.dataset.page); return; }
-    if (act === 'retry') { S.pages.forEach(function (p) { if (p.status === 'error') queueRead(p.id); }); return; }
+    if (act === 'retry') { S.pages.forEach(function (p) { if (p.status === 'error' && okToReread(p.id)) queueRead(p.id); }); return; }
     if (act === 'readwaiting') { S.pages.forEach(function (p) { if (p.status === 'new') queueRead(p.id); }); return; }
 
     if (act === 'edit') { S.editing = +t.dataset.item; renderResults(); scrollToEditor(); return; }
@@ -1990,8 +1996,7 @@ function btp_blank_orders_shortcode() {
     $('boModalReread').addEventListener('click', function () {
       if (!viewing) return;
       var id = viewing;
-      var fixed = S.items.some(function (it) { return it.page_id === id && +it.manual; });
-      if (fixed && !window.confirm('Reading this page again replaces its lines, including the ones you corrected. Go ahead?')) return;
+      if (!okToReread(id)) return;
       closePage();
       queueRead(id);
     });
