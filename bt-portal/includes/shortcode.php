@@ -184,6 +184,8 @@ add_shortcode( 'bt_schedule', function() {
   font-weight:700; letter-spacing:.07em; cursor:pointer; transition:background .15s; }
 #btpAcctPanel .btp-acct-btn:hover { background:#232875; }
 #btpAcctPanel .btp-acct-btn[disabled] { opacity:.5; cursor:default; }
+#btpAcctPanel .btp-acct-btn-ghost { background:#fff; color:#9ca3b8; border:1px solid #e8eaf0; }
+#btpAcctPanel .btp-acct-btn-ghost:hover { background:#fdecea; color:#7d2018; border-color:#fdecea; }
 #btpAcctPanel .btp-acct-rule { display:flex; align-items:center; gap:10px; margin:26px 0 16px;
   font-family:'Barlow Condensed',sans-serif; font-size:11px; font-weight:700; letter-spacing:.07em;
   text-transform:uppercase; color:#9ca3b8; }
@@ -1165,6 +1167,16 @@ add_shortcode( 'bt_schedule', function() {
           <button type="button" class="btp-acct-btn" id="btpAcctResetBtn" onclick="btpAcctResetSelf()">
             EMAIL ME A PASSWORD RESET LINK
           </button>
+
+          <div class="btp-acct-field" id="btpAcctGoogleWrap" style="display:none;margin-top:18px;">
+            <label>Google account</label>
+            <div class="btp-acct-fixed" id="btpAcctGoogleStatus">&mdash;</div>
+            <div id="btpAcctGoogleLinkBtn" style="margin-top:8px;"></div>
+            <button type="button" class="btp-acct-btn btp-acct-btn-ghost" id="btpAcctGoogleUnlinkBtn"
+                    onclick="btpAcctGoogleUnlink()" style="display:none;">
+              UNLINK GOOGLE ACCOUNT
+            </button>
+          </div>
         </div>
 
         <div id="btpAcctAdmin" style="display:none;">
@@ -1713,9 +1725,22 @@ add_shortcode( 'bt_schedule', function() {
   <div class="context-item edit-item" onclick="btEditFromContext()">✏️ Edit Full Details</div>
 </div>
 
+<?php if ( btp_google_client_id() ) : ?>
+<script src="https://accounts.google.com/gsi/client" async defer></script>
+<?php endif; ?>
 <script>
 const btAPI   = '<?php echo esc_js( $api_base ); ?>';
 const btNonce = '<?php echo wp_create_nonce("wp_rest"); ?>';
+const btpGoogleClientId = <?php echo wp_json_encode( btp_google_client_id() ); ?>;
+let btpGoogleReady = false;
+// Google's own library calls this automatically once loaded — not window.onload,
+// since the script tag is async/defer and finishes at an unpredictable time.
+window.onGoogleLibraryLoad = function () {
+  btpGoogleReady = true;
+  if (btpGoogleClientId) {
+    google.accounts.id.initialize({ client_id: btpGoogleClientId, callback: btpAcctGoogleCallback });
+  }
+};
 
 /* ── URL routing ──
    Each tab gets its own address: /employees/exchanges. On a site without
@@ -2498,6 +2523,18 @@ function btAttr(v) {
   return String(v == null ? '' : v).replace(/&/g,'&amp;').replace(/"/g,'&quot;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
 }
 
+/* Safe to drop into href="...": blocks javascript:/data: etc, and btAttr()
+   on top stops a stray quote from breaking out of the attribute. Store
+   links are staff-entered free text (sanitize_text_field only strips tags,
+   it doesn't validate the URL), so this is the only thing standing between
+   a saved link and script execution for whoever opens the Online Stores tab. */
+function btSafeUrl(v) {
+  const s = String(v == null ? '' : v).trim();
+  if (!s) return '';
+  if (/^(https?:|mailto:)/i.test(s) || /^[/.#]/.test(s)) return btAttr(s);
+  return '';
+}
+
 function btCopyStoreLink(ev, btn) {
   ev.preventDefault(); ev.stopPropagation();
   const url = btn.dataset.copy || '';
@@ -2552,7 +2589,7 @@ function btStoreCodeCell(store) {
   if (!code) return '';
   var plat = btStorePlatform(store.link);
   if (store.link) {
-    return '<a href="' + btAttr(store.link) + '" class="store-code" target="_blank" rel="noopener" '
+    return '<a href="' + btSafeUrl(store.link) + '" class="store-code" target="_blank" rel="noopener" '
          + 'title="' + btAttr('Open ' + (plat ? plat + ' store' : 'store')) + '" '
          + 'onclick="event.stopPropagation()">' + escHtmlBt(code) + '</a>';
   }
@@ -2685,9 +2722,9 @@ function btRenderStores() {
         <td>${fmtDate(store.openDate)}</td><td>${fmtDate(store.closeDate,'N/A')}</td>
         <td><span class="store-status-badge ${sCls}">${store.status}</span></td>
         <td><span class="store-status-badge" style="${fStyle}">${store.fulfillment||'—'}</span></td>
-        <td style="font-size:13px;line-height:1.35;overflow-wrap:anywhere;">${store.contactName?`<span style="font-weight:600;color:#1a1f5e;display:block;font-size:14px;">${store.contactName}</span>`:''}${store.contactEmail?`<a href="mailto:${store.contactEmail}" onclick="event.stopPropagation()" style="color:#9ca3b8;font-size:12px;text-decoration:none;">${store.contactEmail}</a>`:(!store.contactName?'—':'')}</td>
+        <td style="font-size:13px;line-height:1.35;overflow-wrap:anywhere;">${store.contactName?`<span style="font-weight:600;color:#1a1f5e;display:block;font-size:14px;">${store.contactName}</span>`:''}${store.contactEmail?`<a href="mailto:${btAttr(store.contactEmail)}" onclick="event.stopPropagation()" style="color:#9ca3b8;font-size:12px;text-decoration:none;">${store.contactEmail}</a>`:(!store.contactName?'—':'')}</td>
         <td style="font-size:15px;color:#1a1f5e;line-height:1.4;">${store.notes||''}</td>
-        <td>${store.link?`<span class="store-link-cell"><a href="${store.link}" class="store-link" target="_blank" onclick="event.stopPropagation()">VIEW</a><button type="button" class="store-copy-btn" title="Copy store URL" data-copy="${btAttr(store.link)}" onclick="btCopyStoreLink(event,this)">${BTP_COPY_ICON}</button></span>`:''}</td>`;
+        <td>${store.link?`<span class="store-link-cell"><a href="${btSafeUrl(store.link)}" class="store-link" target="_blank" onclick="event.stopPropagation()">VIEW</a><button type="button" class="store-copy-btn" title="Copy store URL" data-copy="${btAttr(store.link)}" onclick="btCopyStoreLink(event,this)">${BTP_COPY_ICON}</button></span>`:''}</td>`;
 
       tr.addEventListener('click', e => { if(e.target.tagName==='A'||e.target.closest('.store-copy-btn')||e.target.classList.contains('store-drag-handle')) return; btOpenStoreModal(store.id); });
 
@@ -2744,7 +2781,7 @@ function btRenderStores() {
             <span class="store-card-label">Close</span><span class="store-card-value">${fmtDate(store.closeDate,'N/A')}</span>
           </div>
           ${store.notes ? `<div class="store-card-notes">${store.notes}</div>` : ''}
-          ${store.link ? `<span class="store-link-cell" style="align-self:flex-start"><a href="${store.link}" class="store-link" target="_blank" onclick="event.stopPropagation()">VIEW</a><button type="button" class="store-copy-btn" title="Copy store URL" data-copy="${btAttr(store.link)}" onclick="btCopyStoreLink(event,this)">${BTP_COPY_ICON}</button></span>` : ''}`;
+          ${store.link ? `<span class="store-link-cell" style="align-self:flex-start"><a href="${btSafeUrl(store.link)}" class="store-link" target="_blank" onclick="event.stopPropagation()">VIEW</a><button type="button" class="store-copy-btn" title="Copy store URL" data-copy="${btAttr(store.link)}" onclick="btCopyStoreLink(event,this)">${BTP_COPY_ICON}</button></span>` : ''}`;
         cards.appendChild(card);
       }
     });
@@ -4542,6 +4579,7 @@ async function btpAcctLoad() {
     btpAcctData = me;
     document.getElementById('btpAcctLogin').textContent = me.login;
     document.getElementById('btpAcctEmail').textContent = me.email;
+    btpAcctRenderGoogle(me);
 
     if (!me.can_manage) {
       document.getElementById('btpAcctAdmin').style.display = 'none';
@@ -4745,6 +4783,66 @@ async function btpAcctResetSelf() {
     btpAcctMsg('Sent to ' + res.email + '. Open it and pick a new password — good for 24 hours.', 'ok');
   } catch (e) {
     btpAcctMsg('Could not send that email. Try again shortly.', 'err');
+  }
+  btn.disabled = false;
+}
+
+function btpAcctRenderGoogle(me) {
+  const wrap = document.getElementById('btpAcctGoogleWrap');
+  if (!me.google_enabled) { wrap.style.display = 'none'; return; }
+  wrap.style.display = 'block';
+
+  const status   = document.getElementById('btpAcctGoogleStatus');
+  const linkBtn  = document.getElementById('btpAcctGoogleLinkBtn');
+  const unlinkBtn = document.getElementById('btpAcctGoogleUnlinkBtn');
+
+  if (me.google_linked) {
+    status.textContent = me.google_email || 'Linked';
+    linkBtn.style.display = 'none';
+    linkBtn.innerHTML = '';
+    unlinkBtn.style.display = 'block';
+  } else {
+    status.textContent = 'Not linked';
+    unlinkBtn.style.display = 'none';
+    linkBtn.style.display = 'block';
+    btpAcctRenderGoogleLinkButton();
+  }
+}
+
+function btpAcctRenderGoogleLinkButton() {
+  const el = document.getElementById('btpAcctGoogleLinkBtn');
+  if (!el) return;
+  if (!btpGoogleReady || typeof google === 'undefined') {
+    // The GIS script is async/defer — give it a moment to finish loading.
+    setTimeout(btpAcctRenderGoogleLinkButton, 300);
+    return;
+  }
+  el.innerHTML = '';
+  google.accounts.id.renderButton(el, { theme: 'outline', size: 'medium', text: 'continue_with' });
+}
+
+/* Shared with the main initialize() call set up at the top of this script,
+   since one Google Identity Services client handles both login and linking. */
+async function btpAcctGoogleCallback(resp) {
+  try {
+    const r = await btFetch('/account/google-link', 'POST', { credential: resp.credential });
+    btpAcctMsg('Google account linked (' + r.email + ').', 'ok');
+    btpAcctLoad();
+  } catch (e) {
+    btpAcctMsg(e && e.detail ? e.detail : 'Could not link that Google account.', 'err');
+  }
+}
+
+async function btpAcctGoogleUnlink() {
+  if (!confirm('Unlink your Google account? You can still sign in with your password.')) return;
+  const btn = document.getElementById('btpAcctGoogleUnlinkBtn');
+  btn.disabled = true;
+  try {
+    await btFetch('/account/google-unlink', 'POST', {});
+    btpAcctMsg('Google account unlinked.', 'ok');
+    btpAcctLoad();
+  } catch (e) {
+    btpAcctMsg('Could not unlink that.', 'err');
   }
   btn.disabled = false;
 }
